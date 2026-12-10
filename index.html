@@ -36,7 +36,7 @@ nav button{flex:1;border:0;border-radius:0;background:none;color:var(--mut);font
 nav button b{display:block;font-size:20px;line-height:1.3}
 nav button.on{color:var(--pri);font-weight:700}
 .seg{border-bottom:1px solid var(--line);padding:9px 0}.seg:last-child{border:0}
-.seg .tr{color:var(--pri);font-weight:600}.seg small,.mut{color:var(--mut);font-size:13px}
+.seg .tr{color:var(--pri);font-weight:600}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow-wrap:anywhere}.seg small,.mut{color:var(--mut);font-size:13px}
 .item{cursor:pointer}.item b{display:block}
 .md h3{margin:14px 0 4px;font-size:16px}.md ul{margin:4px 0;padding-left:20px}.md p{margin:6px 0}
 #timer{font-size:44px;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
@@ -99,7 +99,7 @@ nav button.on{color:var(--pri);font-weight:700}
     <label><input type="checkbox" id="private" style="width:auto"> Chế độ kín: không gửi gì cho Gemini (bản miễn phí của Google có thể dùng nội dung để huấn luyện AI)</label>
     <label>Từ hay gặp (tên sản phẩm, tên khách) – giúp AI nghe đúng</label><textarea id="vocab" rows="3"></textarea>
     <div class="row"><button class="pri" id="saveSet">Lưu</button><button id="testSet">Thử chìa</button></div>
-    <p class="mut">Chìa chỉ nằm trên máy này.</p>
+    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 4</p>
   </div>
   <div class="card">
     <b>Bộ não thứ 2</b>
@@ -150,7 +150,7 @@ const sorted = () => [...sessions.values()].sort((a,b)=>b.date-a.date);
 const cfg = () => JSON.parse(localStorage.getItem('ghihop-cfg')||'{}');
 const DEF_VOCAB = 'Kuu Medic, 空メディック, MKプレミアム, MK VITAL BOOST, Reiperfect, iGS4000';
 function loadSet(){ const c=cfg(); $('kGroq').value=c.groq||''; $('kGem').value=c.gem||''; $('private').checked=!!c.private; $('vocab').value=c.vocab??DEF_VOCAB; $('noKey').hidden=!!c.groq; }
-$('saveSet').onclick=()=>{ localStorage.setItem('ghihop-cfg', JSON.stringify({groq:$('kGroq').value.trim(), gem:$('kGem').value.trim(), private:$('private').checked, vocab:$('vocab').value.trim()})); loadSet(); toast('Đã lưu'); pump(); };
+$('saveSet').onclick=()=>{ localStorage.setItem('ghihop-cfg', JSON.stringify({groq:$('kGroq').value.trim(), gem:$('kGem').value.trim(), private:$('private').checked, vocab:$('vocab').value.trim()})); loadSet(); toast('Đã lưu'); sessions.forEach(x=>{ if(x.id===liveId||x.id===openId) refresh(x); }); pump(); };
 $('testSet').onclick=async()=>{ $('saveSet').click(); try{ await groqChat('Trả lời đúng 1 chữ: OK','ping'); let m='Groq: tốt'; if(cfg().gem && !cfg().private){ await gemini('Trả lời đúng 1 chữ: OK'); m+=' · Gemini: tốt'; } toast(m); }catch(e){ toast('Lỗi: '+e.message,6000); } };
 
 /* ---------- Gọi AI ---------- */
@@ -158,13 +158,16 @@ async function api(url, opt, tries=4){
   for(let i=0;;i++){
     let r;
     // Mạng hay ngắt giữa chừng: gửi lại tới 7 lần trước khi báo lỗi.
-    try{ r=await fetch(url,opt); }catch(e){ if(i>=6) throw new Error('Mất mạng'); await sleep(1500*(i+1)); continue; }
+    const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),60000);
+    try{ r=await fetch(url,{...opt,signal:stop.signal}); }catch(e){ if(i>=6) throw new Error('Mất mạng'); toast('Mạng chập chờn, đang gửi lại lần '+(i+1)+'…'); await sleep(1500*(i+1)); continue; }
+    finally{ clearTimeout(timer); }
     if(r.ok) return r.json();
     if((r.status===429||r.status>=500) && i<tries-1){ await sleep(Math.min(+r.headers.get('retry-after')||5*(i+1),60)*1000); continue; }
     if(r.status===401||r.status===403) throw new Error('Chìa khoá sai hoặc hết hạn');
     if(r.status===429) throw new Error('Hết lượt miễn phí, thử lại sau ít phút');
     if(r.status===413) throw new Error('Nội dung quá dài');
-    throw new Error('Máy chủ AI báo lỗi '+r.status);
+    const why=await r.json().then(j=>j.error?.message||'').catch(()=>'');
+    throw new Error('Máy chủ AI báo lỗi '+r.status+' '+why.slice(0,150));
   }
 }
 function needKey(){ const k=cfg().groq; if(!k) throw new Error('Chưa dán chìa Groq trong Cài đặt'); return k; }
@@ -224,6 +227,12 @@ async function translate(text, to){
 
 /* ---------- Hàng đợi chép lời + dịch ---------- */
 let pumping=false;
+async function update(s){ if(sessions.has(s.id)){ await save(s); refresh(s); } }
+function fail(g,e){ g.status='err'; g.err=e.message; toast('Chưa xử lý được: '+e.message,5000); }
+async function translateSeg(s,g){
+  try{ g.tr=await translate(g.text); g.status='done'; delete g.err; }catch(e){ fail(g,e); }
+  await update(s);
+}
 async function pump(){
   if(pumping || !cfg().groq) return; pumping=true;
   try{
@@ -237,24 +246,26 @@ async function pump(){
           if(!blob) throw new Error('Mất file âm thanh');
           const prev=s.segments.filter(p=>p.n<g.n && p.text).slice(-1)[0]?.text||'';
           g.text=await transcribe(blob, g.name, '', prev);
-          refresh(s);   // hiện lời gốc ngay, bản dịch đến sau
         }
-        g.tr = g.text ? await translate(g.text) : '';
-        g.status='done'; delete g.err;
-      }catch(e){ g.status='err'; g.err=e.message; toast('Chưa xử lý được: '+e.message,5000); }
-      if(sessions.has(s.id)){ await save(s); refresh(s); }
+        if(g.text){ g.status='tr'; translateSeg(s,g); }   // dịch chạy song song, không chờ
+        else{ g.tr=''; g.status='done'; delete g.err; }
+      }catch(e){ fail(g,e); }
+      await update(s);
     }
   }finally{ pumping=false; }
 }
 const segHtml = g => {
-  const head=`<small>${mmss(g.at||0)}</small> `;
-  if(g.status==='wait') return `<div class="seg">${head}<span class="mut">⏳ ${g.text?esc(g.text)+'<br>Đang dịch…':'Đang chép lời…'}</span></div>`;
-  if(g.status==='err') return `<div class="seg">${head}<span class="mut">⚠️ ${esc(g.err)}. ${esc(g.text||'')}</span></div>`;
-  if(!g.text) return '';
-  return `<div class="seg">${head}${esc(g.text)}<div class="tr">${esc(g.tr)}</div></div>`;
+  const head=`<small>${mmss(g.at||0)}</small>`;
+  const note=m=>`<div class="seg">${head} <span class="mut">${m}</span></div>`;
+  if(g.status==='wait') return note(cfg().groq ? '⏳ Đang chép lời…' : '⚠️ Chưa dán chìa Groq ở Cài đặt nên chưa chép được. Ghi âm vẫn lưu, dán chìa xong sẽ tự chép.');
+  if(!g.text) return note(g.status==='err' ? '⚠️ '+esc(g.err) : '🔇 Không nghe thấy tiếng nói. Đưa máy gần người nói hơn.');
+  const other = g.status==='tr' ? '<span class="mut">đang dịch…</span>' : g.status==='err' ? `<span class="mut">⚠️ ${esc(g.err)}</span>` : esc(g.tr);
+  const [ja,vi] = isJa(g.text) ? [esc(g.text), other] : [other, esc(g.text)];
+  return `<div class="seg">${head}<div class="two"><div lang="ja">${ja}</div><div class="tr">${vi}</div></div></div>`;
 };
+const twoHead = '<div class="two mut"><div>🇯🇵 日本語</div><div>🇻🇳 Tiếng Việt</div></div>';
 function refresh(s){
-  if(liveId===s.id){ $('liveBox').hidden=false; $('live').innerHTML=s.segments.slice().reverse().map(segHtml).join('');   } /* câu mới nhất ở trên cùng */
+  if(liveId===s.id){ $('liveBox').hidden=false; $('live').innerHTML=twoHead+s.segments.slice().reverse().map(segHtml).join('');   } /* câu mới nhất ở trên cùng */
   if(openId===s.id) showDetail(s.id, true);
   renderList();
 }
@@ -299,6 +310,7 @@ document.addEventListener('visibilitychange',()=>{ if(recording && document.visi
 async function startRec(){
   if(talking) return toast('Đang phiên dịch, bấm dừng trước');
   try{ await openMic(); }catch(e){ return toast(micError(e),10000); }
+  if(!cfg().groq) toast('Chưa có chìa Groq: chỉ ghi âm, chưa chép và dịch được. Vào Cài đặt để dán.',10000);
   const s=newSession(); liveId=s.id; recording=true; t0=Date.now();
   $('live').innerHTML='<p class="mut">👂 Đang nghe… chữ đầu tiên hiện sau khoảng 10 giây.</p>'; $('liveBox').hidden=false; await save(s); navigator.storage?.persist?.(); keepAwake();
   actx=new (window.AudioContext||window.webkitAudioContext)(); ana=actx.createAnalyser(); ana.fftSize=1024; actx.createMediaStreamSource(stream).connect(ana);
@@ -411,7 +423,7 @@ function showDetail(id, keep){
   const s=sessions.get(id); if(!s){ openId=null; $('detail').innerHTML=''; $('listWrap').hidden=false; return; }
   const typing=document.activeElement?.id==='note'; if(keep && typing) return;
   openId=id; $('listWrap').hidden=true;
-  const failed=s.segments.some(g=>g.status==='err'), waiting=s.segments.some(g=>g.status==='wait');
+  const failed=s.segments.some(g=>g.status==='err'), waiting=s.segments.some(g=>g.status==='wait'||g.status==='tr');
   $('detail').innerHTML=`<div class="card"><button id="back">‹ Quay lại</button>
     <label>Khách</label><input id="dCust" value="${esc(s.customer)}">
     <p class="mut">${day(s.date)} ${hhmm(s.date)} · ${esc(s.kind)}</p>
@@ -419,7 +431,7 @@ function showDetail(id, keep){
     <div class="row"><button class="pri" id="sum" ${waiting?'disabled':''}>${waiting?'⏳ Đang chép lời…':s.summary?'Tổng kết lại':'✨ Tổng kết'}</button><button id="send">🧠 Gửi vào Bộ não</button></div>
     ${failed?'<div class="row"><button id="retry">Xử lý lại đoạn lỗi</button></div>':''}</div>
     ${s.summary?`<div class="card md">${md(s.summary)}</div>`:''}
-    <div class="card"><b>Lời nói và bản dịch</b>${s.segments.map(segHtml).join('')||'<p class="mut">Chưa có.</p>'}</div>
+    <div class="card"><b>Lời nói và bản dịch</b>${twoHead}${s.segments.map(segHtml).join('')||'<p class="mut">Chưa có.</p>'}</div>
     <div class="card"><div class="row"><button id="copy">Chép toàn bộ</button><button id="dlAudio">Tải âm thanh</button></div><div class="row"><button class="danger" id="del">Xoá buổi này</button></div></div>`;
   $('back').onclick=()=>{ openId=null; $('detail').innerHTML=''; $('listWrap').hidden=false; renderList(); };
   $('dCust').onchange=e=>{ s.customer=e.target.value.trim()||'Chưa ghi tên'; s.sent=false; save(s); };
@@ -536,7 +548,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 const printCss=document.createElement('style'); printCss.textContent='@media print{header,nav,#toast,.warn,#s-report .card:first-child{display:none!important}body{background:#fff;color:#000}.card{border:0}}'; document.head.append(printCss);
 $('rFrom').value=day(Date.now()-6*864e5); $('rTo').value=day(Date.now());
 loadSet();
-db('s','readonly',o=>o.getAll()).then(all=>{ all.forEach(s=>sessions.set(s.id,s)); renderList(); pump(); }).catch(()=>toast('Trình duyệt không cho lưu. Đừng dùng chế độ ẩn danh.',10000));
+db('s','readonly',o=>o.getAll()).then(all=>{ all.forEach(s=>{ s.segments.forEach(g=>{ if(g.status==='tr') g.status='wait'; }); sessions.set(s.id,s); }); renderList(); pump(); }).catch(()=>toast('Trình duyệt không cho lưu. Đừng dùng chế độ ẩn danh.',10000));
 window.addEventListener('online',pump);
 </script>
 </body>
