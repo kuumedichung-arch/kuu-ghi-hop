@@ -107,7 +107,7 @@ nav button.on{color:var(--pri);font-weight:700}
     <label><input type="checkbox" id="private" style="width:auto"> Chế độ kín: không gửi gì cho Gemini (bản miễn phí của Google có thể dùng nội dung để huấn luyện AI)</label>
     <label>Từ hay gặp (tên sản phẩm, tên khách) – giúp AI nghe đúng</label><textarea id="vocab" rows="3"></textarea>
     <div class="row"><button class="pri" id="saveSet">Lưu</button><button id="testSet">Thử chìa</button></div>
-    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 9</p>
+    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 10</p>
   </div>
   <div class="card">
     <b>Bộ não thứ 2</b>
@@ -355,7 +355,7 @@ function micError(e){
 function closeMic(){ stream?.getTracks().forEach(t=>t.stop()); stream=null; }
 function recorder(onBlob){
   const type=['audio/webm;codecs=opus','audio/mp4','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
-  const r=new MediaRecorder(stream, type?{mimeType:type,audioBitsPerSecond:48000}:{});
+  const r=new MediaRecorder(stream, type?{mimeType:type,audioBitsPerSecond:24000}:{});
   const parts=[];
   r.ondataavailable=e=>e.data.size&&parts.push(e.data);
   r.onstop=()=>{ const mime=r.mimeType||type||'audio/mp4'; onBlob(new Blob(parts,{type:mime}), 'a.'+(mime.includes('mp4')?'m4a':'webm')); };
@@ -516,7 +516,7 @@ $('diag').onclick=async()=>{
     catch(e){ add(false,'Dịch lỗi: '+e.message); }
   }finally{
     opening=false; btn.disabled=false; btn.textContent='🔧 Kiểm tra máy';
-    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 9)'); show();
+    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 10)'); show();
   }
 };
 
