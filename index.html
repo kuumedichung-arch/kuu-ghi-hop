@@ -183,7 +183,7 @@ async function groqChat(sys, user){
   for(const model of ['openai/gpt-oss-120b','qwen/qwen3.8-27b','openai/gpt-oss-20b']){
     try{
       const j=await api('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+needKey(),'Content-Type':'application/json'},
-        body:JSON.stringify({model,temperature:0.2,messages:[{role:'system',content:sys},{role:'user',content:user}]})},3);
+        body:JSON.stringify({model,temperature:0.2,...(model.includes('gpt-oss')?{reasoning_effort:'low'}:{}),messages:[{role:'system',content:sys},{role:'user',content:user}]})},3);
       return j.choices[0].message.content.replace(/<think>[\s\S]*?<\/think>/g,'').trim();
     }catch(e){ last=e; if(/Chìa|Chưa/.test(e.message)) throw e; }
   }
@@ -237,6 +237,7 @@ async function pump(){
           if(!blob) throw new Error('Mất file âm thanh');
           const prev=s.segments.filter(p=>p.n<g.n && p.text).slice(-1)[0]?.text||'';
           g.text=await transcribe(blob, g.name, '', prev);
+          refresh(s);   // hiện lời gốc ngay, bản dịch đến sau
         }
         g.tr = g.text ? await translate(g.text) : '';
         g.status='done'; delete g.err;
@@ -247,13 +248,13 @@ async function pump(){
 }
 const segHtml = g => {
   const head=`<small>${mmss(g.at||0)}</small> `;
-  if(g.status==='wait') return `<div class="seg">${head}<span class="mut">⏳ ${g.text?esc(g.text):'Đang chép lời…'}</span></div>`;
+  if(g.status==='wait') return `<div class="seg">${head}<span class="mut">⏳ ${g.text?esc(g.text)+'<br>Đang dịch…':'Đang chép lời…'}</span></div>`;
   if(g.status==='err') return `<div class="seg">${head}<span class="mut">⚠️ ${esc(g.err)}. ${esc(g.text||'')}</span></div>`;
   if(!g.text) return '';
   return `<div class="seg">${head}${esc(g.text)}<div class="tr">${esc(g.tr)}</div></div>`;
 };
 function refresh(s){
-  if(liveId===s.id){ $('liveBox').hidden=false; $('live').innerHTML=s.segments.map(segHtml).join(''); }
+  if(liveId===s.id){ $('liveBox').hidden=false; $('live').innerHTML=s.segments.slice().reverse().map(segHtml).join('');   } /* câu mới nhất ở trên cùng */
   if(openId===s.id) showDetail(s.id, true);
   renderList();
 }
@@ -299,7 +300,7 @@ async function startRec(){
   if(talking) return toast('Đang phiên dịch, bấm dừng trước');
   try{ await openMic(); }catch(e){ return toast(micError(e),10000); }
   const s=newSession(); liveId=s.id; recording=true; t0=Date.now();
-  $('live').innerHTML=''; await save(s); navigator.storage?.persist?.(); keepAwake();
+  $('live').innerHTML='<p class="mut">👂 Đang nghe… chữ đầu tiên hiện sau khoảng 10 giây.</p>'; $('liveBox').hidden=false; await save(s); navigator.storage?.persist?.(); keepAwake();
   actx=new (window.AudioContext||window.webkitAudioContext)(); ana=actx.createAnalyser(); ana.fftSize=1024; actx.createMediaStreamSource(stream).connect(ana);
   const buf=new Uint8Array(ana.fftSize);
   startSegment(s);
@@ -309,8 +310,8 @@ async function startRec(){
     $('level').firstChild.style.width=Math.min(100,rms*500)+'%';
     quiet = rms<0.02 ? quiet+1 : 0;
     const len=(Date.now()-segStart)/1000;
-    // Cắt đoạn ở chỗ ngừng nói (sau 20 giây), muộn nhất 40 giây.
-    if(len>40 || (len>20 && quiet>=3)){ mr.stop(); startSegment(s); }
+    // Cắt đoạn ở chỗ ngừng nói (sau 6 giây), muộn nhất 14 giây, để chữ hiện nhanh.
+    if(len>14 || (len>6 && quiet>=3)){ mr.stop(); startSegment(s); }
   },200);
   $('recBtn').textContent='■ Dừng ghi'; $('recBtn').classList.add('rec');
 }
