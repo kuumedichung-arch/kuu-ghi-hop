@@ -55,6 +55,8 @@ nav button.on{color:var(--pri);font-weight:700}
   <div class="card">
     <label>Khách / đối tác</label><input id="cust" list="custList" placeholder="VD: Spa Hoa Mai, 奥村さん"><datalist id="custList"></datalist>
     <label>Loại</label><select id="kind"><option>Gặp khách trực tiếp</option><option>Họp Zoom</option><option>Gọi điện</option><option>Họp nội bộ</option></select>
+    <label><input type="checkbox" id="keep" style="width:auto"> ⭐ Cuộc quan trọng: giữ âm thanh lâu dài</label>
+    <p class="mut">Không tích: sau 30 ngày âm thanh tự xoá, chữ vẫn giữ.</p>
     <div id="timer">00:00</div><div id="level"><i></i></div>
     <div class="row"><button class="pri big" id="recBtn">● Bắt đầu ghi âm</button></div>
     <p class="mut">Giữ màn hình sáng và để web này mở trong lúc ghi. Nên nói với khách là mình ghi âm.</p>
@@ -105,7 +107,7 @@ nav button.on{color:var(--pri);font-weight:700}
     <label><input type="checkbox" id="private" style="width:auto"> Chế độ kín: không gửi gì cho Gemini (bản miễn phí của Google có thể dùng nội dung để huấn luyện AI)</label>
     <label>Từ hay gặp (tên sản phẩm, tên khách) – giúp AI nghe đúng</label><textarea id="vocab" rows="3"></textarea>
     <div class="row"><button class="pri" id="saveSet">Lưu</button><button id="testSet">Thử chìa</button></div>
-    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 8</p>
+    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 9</p>
   </div>
   <div class="card">
     <b>Bộ não thứ 2</b>
@@ -360,7 +362,8 @@ function recorder(onBlob){
   r.start(1000); return r;
 }
 function newSession(){
-  const s={id:'s'+Date.now(), date:Date.now(), customer:$('cust').value.trim()||'Chưa ghi tên', kind:$('kind').value, segments:[], summary:'', sent:false};
+  const s={id:'s'+Date.now(), date:Date.now(), customer:$('cust').value.trim()||'Chưa ghi tên', kind:$('kind').value, segments:[], summary:'', sent:false, keep:$('keep').checked};
+  $('keep').checked=false;
   sessions.set(s.id,s); return s;
 }
 async function addSegment(s, blob, name, at, silent){
@@ -513,7 +516,7 @@ $('diag').onclick=async()=>{
     catch(e){ add(false,'Dịch lỗi: '+e.message); }
   }finally{
     opening=false; btn.disabled=false; btn.textContent='🔧 Kiểm tra máy';
-    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 8)'); show();
+    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 9)'); show();
   }
 };
 
@@ -536,7 +539,7 @@ function md(t){
 function renderList(){
   const q=$('search').value.toLowerCase();
   const items=sorted().filter(s=>!q || JSON.stringify([s.customer,s.kind,s.summary,s.segments.map(g=>[g.text,g.tr])]).toLowerCase().includes(q));
-  $('list').innerHTML=items.map(s=>`<div class="card item" data-id="${esc(s.id)}"><b>${esc(s.customer)}</b><span class="mut">${day(s.date)} ${hhmm(s.date)} · ${esc(s.kind)}${s.summary?' · ✅ đã tổng kết':''}${s.sent?' · 🧠 đã gửi':''}</span></div>`).join('') || '<p class="mut">Chưa có buổi nào.</p>';
+  $('list').innerHTML=items.map(s=>`<div class="card item" data-id="${esc(s.id)}"><b>${esc(s.customer)}</b><span class="mut">${s.keep?'⭐ ':''}${day(s.date)} ${hhmm(s.date)} · ${esc(s.kind)}${s.summary?' · ✅ đã tổng kết':''}${s.sent?' · 🧠 đã gửi':''}</span></div>`).join('') || '<p class="mut">Chưa có buổi nào.</p>';
   $('custList').innerHTML=[...new Set(sorted().map(s=>s.customer))].map(c=>`<option value="${esc(c)}">`).join('');
 }
 $('list').onclick=e=>{ const c=e.target.closest('[data-id]'); if(c) showDetail(c.dataset.id); };
@@ -558,6 +561,8 @@ function showDetail(id, keep){
   $('detail').innerHTML=`<div class="card"><button id="back">‹ Quay lại</button>
     <label>Khách</label><input id="dCust" value="${esc(s.customer)}">
     <p class="mut">${day(s.date)} ${hhmm(s.date)} · ${esc(s.kind)}</p>
+    <label><input type="checkbox" id="dKeep" style="width:auto" ${s.keep?'checked':''} ${s.audioGone?'disabled':''}> ⭐ Quan trọng: giữ âm thanh lâu dài</label>
+    <p class="mut">${audioNote(s)}</p>
     <label>Ghi chú của tôi</label><textarea id="note" rows="2">${esc(s.note||'')}</textarea>
     <div class="row"><button class="pri" id="sum" ${waiting||summing.has(s.id)?'disabled':''}>${summing.has(s.id)?'⏳ Đang tổng kết…':waiting?'⏳ Đang chép lời…':s.summary?'Tổng kết lại':'✨ Tổng kết'}</button><button id="send">🧠 Gửi vào Bộ não</button></div>
     ${failed?'<div class="row"><button id="retry">Xử lý lại đoạn lỗi</button></div>':''}</div>
@@ -565,6 +570,10 @@ function showDetail(id, keep){
     <div class="card"><b>Lời nói và bản dịch</b>${twoHead}${s.segments.map(segHtml).join('')||'<p class="mut">Chưa có.</p>'}</div>
     <div class="card"><div class="row"><button id="copy">Chép toàn bộ</button><button id="dlAudio">Tải âm thanh</button></div><div class="row"><button class="danger" id="del">Xoá buổi này</button></div></div>`;
   if(typing){ const el=$(typing.id); el.value=typing.v; el.focus(); try{ el.setSelectionRange(typing.at,typing.at); }catch(e){} }
+  $('dKeep').onchange=async e=>{
+    if(!e.target.checked && Date.now()>=expiry(s) && !confirm('Buổi này đã quá 30 ngày. Bỏ dấu ⭐ thì âm thanh sẽ bị xoá, không lấy lại được. Bỏ dấu?')){ e.target.checked=true; return; }
+    s.keep=e.target.checked; await save(s); refresh(s);
+  };
   $('back').onclick=()=>{ openId=null; $('detail').innerHTML=''; $('listWrap').hidden=false; renderList(); };
   $('dCust').onchange=e=>{ s.customer=e.target.value.trim()||'Chưa ghi tên'; s.sent=false; save(s); };
   $('note').onchange=e=>{ s.note=e.target.value; s.sent=false; save(s); };
@@ -585,6 +594,21 @@ function showDetail(id, keep){
   $('del').onclick=async()=>{ if(recording && liveId===s.id) return toast('Đang ghi buổi này'); if(!confirm('Xoá hẳn buổi này cùng âm thanh? Không lấy lại được.')) return;
     sessions.delete(s.id); for(const g of s.segments) await delAudio(s.id+':'+g.n); await db('s','readwrite',o=>o.delete(s.id)); if(liveId===s.id){ liveId=null; $('liveBox').hidden=true; } $('back').click(); };
 }
+
+/* ---------- Dọn âm thanh cũ: chỉ xoá âm thanh, không bao giờ xoá chữ ---------- */
+const KEEP_DAYS=30;
+const expiry = s => s.date + KEEP_DAYS*864e5;
+async function cleanAudio(){
+  for(const s of sorted()){
+    if(s.keep || s.audioGone || Date.now()<expiry(s) || (recording && s.id===liveId)) continue;
+    if(s.segments.some(g=>g.status!=='done')) continue;   // chưa chép hay dịch xong thì còn giữ âm thanh
+    try{ for(const g of s.segments) await delAudio(s.id+':'+g.n); s.audioGone=Date.now(); await save(s); }catch(e){}
+  }
+}
+setInterval(cleanAudio, 6*3600e3);
+const audioNote = s => s.audioGone ? 'Âm thanh đã xoá ngày '+day(s.audioGone)+'. Chữ vẫn giữ.'
+  : s.keep ? 'Âm thanh được giữ lâu dài.'
+  : Date.now()<expiry(s) ? 'Âm thanh tự xoá ngày '+day(expiry(s))+'.' : 'Âm thanh đã quá 30 ngày, sẽ được xoá khi chép xong hết.';
 
 /* ---------- Xuất và gửi vào Bộ não ---------- */
 const slug = t => t.normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'').toLowerCase().slice(0,40)||'khong-ten';
@@ -683,7 +707,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 const printCss=document.createElement('style'); printCss.textContent='@media print{header,nav,#toast,.warn,#s-report .card:first-child{display:none!important}body{background:#fff;color:#000}.card{border:0}}'; document.head.append(printCss);
 $('rFrom').value=day(Date.now()-6*864e5); $('rTo').value=day(Date.now());
 loadSet();
-db('s','readonly',o=>o.getAll()).then(all=>{ all.forEach(s=>{ s.segments.forEach(g=>{ if(g.status==='tr') g.status='wait'; }); sessions.set(s.id,s); }); renderList(); pump(); }).catch(()=>toast('Trình duyệt không cho lưu. Đừng dùng chế độ ẩn danh.',10000));
+db('s','readonly',o=>o.getAll()).then(all=>{ all.forEach(s=>{ s.segments.forEach(g=>{ if(g.status==='tr') g.status='wait'; }); sessions.set(s.id,s); }); renderList(); pump(); cleanAudio(); }).catch(()=>toast('Trình duyệt không cho lưu. Đừng dùng chế độ ẩn danh.',10000));
 window.addEventListener('online',()=>{ sessions.forEach(s=>s.segments.forEach(g=>{ if(g.status==='err' && /mạng|không trả lời/i.test(g.err||'')) g.status='wait'; })); pump(); });
 </script>
 </body>
