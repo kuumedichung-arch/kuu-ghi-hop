@@ -94,12 +94,18 @@ nav button.on{color:var(--pri);font-weight:700}
 
 <section id="s-set">
   <div class="card">
+    <b>Web bị lỗi? Bấm nút này</b>
+    <p class="mut">Sau khi bấm, hãy nói một câu trong 5 giây. Web tự kiểm micro, chìa và mạng.</p>
+    <div class="row"><button class="pri big" id="diag">🔧 Kiểm tra máy</button></div>
+    <div id="diagOut"></div>
+  </div>
+  <div class="card">
     <label>Chìa Groq (chép lời + dịch) – lấy miễn phí ở console.groq.com/keys</label><input id="kGroq" type="password" autocomplete="off">
     <label>Chìa Gemini (tổng kết, không bắt buộc) – aistudio.google.com/apikey</label><input id="kGem" type="password" autocomplete="off">
     <label><input type="checkbox" id="private" style="width:auto"> Chế độ kín: không gửi gì cho Gemini (bản miễn phí của Google có thể dùng nội dung để huấn luyện AI)</label>
     <label>Từ hay gặp (tên sản phẩm, tên khách) – giúp AI nghe đúng</label><textarea id="vocab" rows="3"></textarea>
     <div class="row"><button class="pri" id="saveSet">Lưu</button><button id="testSet">Thử chìa</button></div>
-    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 5</p>
+    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 6</p>
   </div>
   <div class="card">
     <b>Bộ não thứ 2</b>
@@ -447,6 +453,45 @@ document.querySelectorAll('[data-talk]').forEach(btn=>btn.onclick=async()=>{
 });
 $('typedBtn').onclick=async()=>{ const t=$('typed').value.trim(); if(!t) return; const to=isJa(t)?'vi':'ja'; unlockSpeech(); $('typedBtn').disabled=true;
   try{ showTalk(t, await translate(t,to), to); }catch(e){ toast('Lỗi: '+e.message,6000); } $('typedBtn').disabled=false; };
+
+/* ---------- Kiểm tra máy: tìm lỗi và nói cách sửa ---------- */
+$('diag').onclick=async()=>{
+  if(recording||talking||opening) return toast('Dừng ghi âm trước rồi mới kiểm tra');
+  const lines=[], out=$('diagOut'), btn=$('diag');
+  const show=()=>{ out.innerHTML=lines.map(l=>`<div class="seg">${esc(l)}</div>`).join(''); };
+  const add=(ok,m)=>{ lines.push((ok?'✅ ':'❌ ')+m); show(); };
+  btn.disabled=true; opening=true; show();
+  let blob=null, name='a.webm', ctx;
+  try{
+    try{
+      ctx=new (window.AudioContext||window.webkitAudioContext)(); ctx.resume().catch(()=>{});
+      await openMic(); add(true,'Mở được micro.');
+      const an=ctx.createAnalyser(); ctx.createMediaStreamSource(stream).connect(an);
+      const buf=new Uint8Array(an.fftSize); let peak=0;
+      const got=new Promise(ok=>{ const r=recorder((b,n)=>ok([b,n])); let left=25;
+        btn.textContent='🎤 Đang nghe, hãy nói…';
+        const t=setInterval(()=>{ an.getByteTimeDomainData(buf); for(const v of buf) peak=Math.max(peak,Math.abs(v-128)/128); if(--left<=0){ clearInterval(t); r.stop(); } },200); });
+      [blob,name]=await got;
+      add(blob.size>=2000, blob.size>=2000?'Ghi âm được.':'Micro không ghi ra âm thanh. Tắt hẳn web, mở lại rồi thử.');
+      if(ctx.state==='running') add(peak>0.05, peak>0.05?'Nghe thấy tiếng.':'Âm thanh quá nhỏ. Đưa máy gần miệng, tháo tai nghe Bluetooth.');
+    }catch(e){ add(false, micError(e)); }
+    finally{ closeMic(); ctx?.close().catch(()=>{}); }
+    btn.textContent='⏳ Đang kiểm tra…';
+    try{ await db('kv','readwrite',o=>o.put(Date.now(),'diag')); add(true,'Máy lưu được dữ liệu.'); }
+    catch(e){ add(false,'Máy không lưu được. Đừng dùng chế độ ẩn danh, kiểm tra bộ nhớ còn trống.'); }
+    if(!cfg().groq){ add(false,'Chưa có chìa Groq. Dán vào ô «Chìa Groq» bên dưới rồi bấm Lưu.'); return; }
+    let heard='';
+    if(blob && blob.size>=2000){
+      try{ heard=await transcribe(blob,name,''); add(!!heard, heard?'Chép lời được: '+heard:'Chìa và mạng tốt, nhưng không nghe ra câu nói. Nói to và rõ hơn.'); }
+      catch(e){ add(false,'Chép lời lỗi: '+e.message); }
+    }
+    try{ const t=await translate(heard||'Xin chào'); add(true,'Dịch được: '+t); }
+    catch(e){ add(false,'Dịch lỗi: '+e.message); }
+  }finally{
+    opening=false; btn.disabled=false; btn.textContent='🔧 Kiểm tra máy';
+    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 6)'); show();
+  }
+};
 
 /* ---------- Danh sách và chi tiết ---------- */
 let openId=null;
