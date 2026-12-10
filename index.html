@@ -103,11 +103,13 @@ nav button.on{color:var(--pri);font-weight:700}
   </div>
   <div class="card">
     <label>Chìa Groq (chép lời + dịch) – lấy miễn phí ở console.groq.com/keys</label><input id="kGroq" type="password" autocomplete="off">
+    <div class="row"><button class="pri" id="pasteGroq">📋 Dán chìa Groq</button></div>
+    <p id="keyState" class="say" style="font-size:15px" role="status"></p>
     <label>Chìa Gemini (dịch hay hơn và tổng kết, nên có) – aistudio.google.com/apikey</label><input id="kGem" type="password" autocomplete="off">
     <label><input type="checkbox" id="private" style="width:auto"> Chế độ kín: không gửi gì cho Gemini (bản miễn phí của Google có thể dùng nội dung để huấn luyện AI)</label>
     <label>Từ hay gặp (tên sản phẩm, tên khách) – giúp AI nghe đúng</label><textarea id="vocab" rows="3"></textarea>
     <div class="row"><button class="pri" id="saveSet">Lưu</button><button id="testSet">Thử chìa</button></div>
-    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 10</p>
+    <p class="mut">Chìa chỉ nằm trên máy này. · Bản web số 11</p>
   </div>
   <div class="card">
     <b>Bộ não thứ 2</b>
@@ -177,8 +179,37 @@ const cfg = () => JSON.parse(localStorage.getItem('ghihop-cfg')||'{}');
 const DEF_VOCAB = 'Kuu Medic, 空メディック, MKプレミアム, MK VITAL BOOST, Reiperfect, iGS4000';
 function loadSet(){ const c=cfg(); $('kGroq').value=c.groq||''; $('kGem').value=c.gem||''; $('private').checked=!!c.private; $('vocab').value=c.vocab??DEF_VOCAB; $('noKey').hidden=!!c.groq; }
 $('private').onchange=()=>{ localStorage.setItem('ghihop-cfg', JSON.stringify({...cfg(), private:$('private').checked})); toast($('private').checked?'Đã bật chế độ kín':'Đã tắt chế độ kín'); };
-$('saveSet').onclick=()=>{ localStorage.setItem('ghihop-cfg', JSON.stringify({groq:$('kGroq').value.trim(), gem:$('kGem').value.trim(), private:$('private').checked, vocab:$('vocab').value.trim()})); loadSet(); toast('Đã lưu'); sessions.forEach(x=>{ if(x.id===liveId||x.id===openId) refresh(x); }); pump(); };
+$('saveSet').onclick=()=>{ localStorage.setItem('ghihop-cfg', JSON.stringify({groq:cleanKey($('kGroq').value), gem:cleanKey($('kGem').value), private:$('private').checked, vocab:$('vocab').value.trim()})); loadSet(); toast('Đã lưu'); checkKey(); sessions.forEach(x=>{ if(x.id===liveId||x.id===openId) refresh(x); }); pump(); };
 $('testSet').onclick=async()=>{ $('saveSet').click(); try{ await groqChat('Trả lời đúng 1 chữ: OK','ping'); let m='Groq: tốt'; if(cfg().gem && !cfg().private){ await gemini('Trả lời đúng 1 chữ: OK'); m+=' · Gemini: tốt'; } toast(m); }catch(e){ toast('Lỗi: '+e.message,6000); } };
+
+/* Dán là tự lưu và tự thử, khỏi quên bấm Lưu */
+const cleanKey = v => v.replace(/[\s\u200b-\u200d\ufeff"'“”‘’]/g,'').replace(/^.*=/,'');
+let keyTimer, keyRun=0;
+function keyMsg(m){ $('keyState').textContent=m; }
+async function checkKey(){
+  const run=++keyRun, k=cfg().groq||'';
+  if(!k) return keyMsg('❌ Máy này chưa có chìa Groq.');
+  if(!k.startsWith('gsk_')) return keyMsg('❌ Đây không phải chìa Groq. Chìa Groq bắt đầu bằng gsk_, còn bạn dán đoạn bắt đầu bằng «'+k.slice(0,4)+'». Hãy bấm Copy lại ở console.groq.com/keys.');
+  keyMsg('⏳ Đã lưu. Đang thử chìa…');
+  try{
+    const r=await fetch('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k},signal:AbortSignal.timeout?.(20000)});
+    if(run!==keyRun) return;
+    if(r.ok){ keyMsg('✅ Chìa Groq dùng được. Ra tab Ghi âm.'); pump(); }
+    else keyMsg(r.status===401||r.status===403 ? '❌ Chìa sai hoặc bị thiếu chữ ('+k.length+' ký tự). Tạo chìa mới rồi bấm Copy.' : '⚠️ Groq đang bận (lỗi '+r.status+'). Chìa đã lưu, thử lại sau.');
+  }catch(e){ if(run===keyRun) keyMsg('⚠️ Mạng yếu, chưa thử được. Chìa đã lưu trên máy.'); }
+}
+function keyChanged(){
+  const g=cleanKey($('kGroq').value), m=cleanKey($('kGem').value);
+  try{ localStorage.setItem('ghihop-cfg', JSON.stringify({...cfg(), groq:g, gem:m})); }
+  catch(e){ return keyMsg('❌ Máy không cho lưu. Tắt chế độ duyệt web riêng tư (ẩn danh) rồi mở lại.'); }
+  $('noKey').hidden=!!g;
+  clearTimeout(keyTimer); keyTimer=setTimeout(checkKey,700);
+}
+$('kGroq').addEventListener('input',keyChanged); $('kGem').addEventListener('input',keyChanged);
+$('pasteGroq').onclick=async()=>{
+  try{ const t=await navigator.clipboard.readText(); if(!t.trim()) return keyMsg('❌ Chưa sao chép gì. Bấm Copy ở console.groq.com/keys trước.'); $('kGroq').value=cleanKey(t); keyChanged(); }
+  catch(e){ keyMsg('Máy không cho tự dán. Nhấn giữ ô «Chìa Groq» rồi chọn Dán.'); }
+};
 
 /* ---------- Gọi AI ---------- */
 async function api(url, opt, {tries=4, limit=45000, say=m=>toast(m)}={}){
@@ -516,7 +547,7 @@ $('diag').onclick=async()=>{
     catch(e){ add(false,'Dịch lỗi: '+e.message); }
   }finally{
     opening=false; btn.disabled=false; btn.textContent='🔧 Kiểm tra máy';
-    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 10)'); show();
+    lines.push((lines.some(l=>l.startsWith('❌'))?'Chụp màn hình này gửi Claude.':'Mọi thứ đều tốt. Ra tab Ghi âm để dùng.')+' (Bản web số 11)'); show();
   }
 };
 
@@ -707,6 +738,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 const printCss=document.createElement('style'); printCss.textContent='@media print{header,nav,#toast,.warn,#s-report .card:first-child{display:none!important}body{background:#fff;color:#000}.card{border:0}}'; document.head.append(printCss);
 $('rFrom').value=day(Date.now()-6*864e5); $('rTo').value=day(Date.now());
 loadSet();
+checkKey();
 db('s','readonly',o=>o.getAll()).then(all=>{ all.forEach(s=>{ s.segments.forEach(g=>{ if(g.status==='tr') g.status='wait'; }); sessions.set(s.id,s); }); renderList(); pump(); cleanAudio(); }).catch(()=>toast('Trình duyệt không cho lưu. Đừng dùng chế độ ẩn danh.',10000));
 window.addEventListener('online',()=>{ sessions.forEach(s=>s.segments.forEach(g=>{ if(g.status==='err' && /mạng|không trả lời/i.test(g.err||'')) g.status='wait'; })); pump(); });
 </script>
